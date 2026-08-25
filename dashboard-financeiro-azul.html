@@ -1,0 +1,2031 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dashboard Financeiro — Contas</title>
+<link rel="icon" href="data:," />
+<link
+  href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+  rel="stylesheet"
+/>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background-color: #172554; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #1e40af; border-radius: 4px; }
+
+  @keyframes overlay-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes sheet-in {
+    from { opacity: 0; transform: translateY(8px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes tab-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .animate-overlay { animation: overlay-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .animate-sheet { animation: sheet-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .animate-tab { animation: tab-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+  .glass-card {
+    background: linear-gradient(180deg, rgba(30, 64, 175, 0.16), rgba(23, 37, 84, 0.4));
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    border: 1px solid rgba(34, 211, 238, 0.14);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 24px 48px -28px rgba(0, 0, 0, 0.65),
+      0 2px 10px rgba(0, 0, 0, 0.2);
+    transition: border-color 200ms ease, box-shadow 200ms ease;
+  }
+  .glass-card:hover {
+    border-color: rgba(34, 211, 238, 0.26);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-overlay, .animate-sheet, .animate-tab { animation-duration: 1ms; }
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/prop-types@15/prop-types.min.js"></script>
+<script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef } = React;
+const {
+  ComposedChart,
+  Bar,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Legend,
+} = Recharts;
+
+/* ---------- Sincronização na nuvem (Firebase Firestore + login) ---------- */
+/* 1) Crie um projeto em https://console.firebase.google.com (ou reaproveite um que já tenha)
+   2) Ative o Firestore Database (modo produção)
+   3) Ative Authentication > Sign-in method > E-mail/senha
+   4) Em Configurações do projeto > Seus apps > Web, copie o config e cole abaixo
+   5) Nas regras do Firestore, libere a coleção "dashboards" por dono (veja o texto que te mandei junto) */
+const firebaseConfig = {
+  apiKey: "AIzaSyAUrlbZJo4YgBeIi-DoBJVH3YJB4iFxAzs",
+  authDomain: "dashboard-nico-10e41.firebaseapp.com",
+  projectId: "dashboard-nico-10e41",
+  storageBucket: "dashboard-nico-10e41.firebasestorage.app",
+  messagingSenderId: "1095330786609",
+  appId: "1:1095330786609:web:b90d6101bd8a4872a4d410",
+};
+
+const FIREBASE_CONFIGURADO = firebaseConfig.apiKey !== "COLE_AQUI_SUA_API_KEY";
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const auth = firebase.auth();
+
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms)),
+  ]);
+}
+
+async function loadData(uid) {
+  if (!FIREBASE_CONFIGURADO) return { _configPendente: true };
+  try {
+    const snap = await withTimeout(db.collection("dashboards").doc(uid).get(), 8000);
+    return snap.exists ? snap.data() : {};
+  } catch (e) {
+    console.error("Erro ao carregar do Firestore:", e);
+    return { _erroConexao: true };
+  }
+}
+
+async function saveData(uid, data) {
+  if (!FIREBASE_CONFIGURADO) return;
+  try {
+    await withTimeout(db.collection("dashboards").doc(uid).set(data), 8000);
+  } catch (e) {
+    console.error("Erro ao salvar no Firestore:", e);
+  }
+}
+
+/* ---------- Ícones (SVG simples, sem dependência externa) ---------- */
+function IconBase({ children, size = 18, className = "" }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      {children}
+    </svg>
+  );
+}
+
+const LayoutDashboard = (props) => (
+  <IconBase {...props}>
+    <rect x="3" y="3" width="7" height="9" rx="1" />
+    <rect x="14" y="3" width="7" height="5" rx="1" />
+    <rect x="14" y="12" width="7" height="9" rx="1" />
+    <rect x="3" y="16" width="7" height="5" rx="1" />
+  </IconBase>
+);
+const Receipt = (props) => (
+  <IconBase {...props}>
+    <path d="M6 2h12v19l-3-2-3 2-3-2-3 2V2z" />
+    <path d="M9 7h6M9 11h6M9 15h4" />
+  </IconBase>
+);
+const TrendingUp = (props) => (
+  <IconBase {...props}>
+    <polyline points="3 17 9 11 13 15 21 6" />
+    <polyline points="15 6 21 6 21 12" />
+  </IconBase>
+);
+const PiggyBank = (props) => (
+  <IconBase {...props}>
+    <ellipse cx="12" cy="12" rx="8" ry="6" />
+    <path d="M12 6V4M9 20v-2M15 20v-2M4 12H2M20 11a2 2 0 1 1 0 4" />
+    <circle cx="16" cy="11" r="0.6" fill="currentColor" stroke="none" />
+  </IconBase>
+);
+const ChevronLeft = (props) => (
+  <IconBase {...props}>
+    <polyline points="15 18 9 12 15 6" />
+  </IconBase>
+);
+const ChevronRight = (props) => (
+  <IconBase {...props}>
+    <polyline points="9 18 15 12 9 6" />
+  </IconBase>
+);
+const Plus = (props) => (
+  <IconBase {...props}>
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <line x1="5" y1="12" x2="19" y2="12" />
+  </IconBase>
+);
+const Pencil = (props) => (
+  <IconBase {...props}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+  </IconBase>
+);
+const Trash2 = (props) => (
+  <IconBase {...props}>
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6M14 11v6" />
+    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+  </IconBase>
+);
+const X = (props) => (
+  <IconBase {...props}>
+    <line x1="18" y1="6" x2="6" y2="18" />
+    <line x1="6" y1="6" x2="18" y2="18" />
+  </IconBase>
+);
+const Check = (props) => (
+  <IconBase {...props}>
+    <polyline points="20 6 9 17 4 12" />
+  </IconBase>
+);
+const Wallet = (props) => (
+  <IconBase {...props}>
+    <path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v3" />
+    <path d="M3 7v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H6a1 1 0 0 1 0-2h13" />
+    <circle cx="16" cy="14" r="1" fill="currentColor" stroke="none" />
+  </IconBase>
+);
+const Banknote = (props) => (
+  <IconBase {...props}>
+    <rect x="2" y="6" width="20" height="12" rx="2" />
+    <circle cx="12" cy="12" r="3" />
+    <path d="M6 9v.01M18 15v.01" />
+  </IconBase>
+);
+const Sparkles = (props) => (
+  <IconBase {...props}>
+    <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3Z" />
+    <path d="M19 15l.7 2.1L22 18l-2.3.9L19 21l-.7-2.1L16 18l2.3-.9L19 15Z" />
+  </IconBase>
+);
+const LogOut = (props) => (
+  <IconBase {...props}>
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <polyline points="16 17 21 12 16 7" />
+    <line x1="21" y1="12" x2="9" y2="12" />
+  </IconBase>
+);
+const Mail = (props) => (
+  <IconBase {...props}>
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <path d="m2 7 10 6 10-6" />
+  </IconBase>
+);
+const Lock = (props) => (
+  <IconBase {...props}>
+    <rect x="4" y="11" width="16" height="9" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </IconBase>
+);
+
+/* ---------- Constantes ---------- */
+const CATEGORIES = [
+  "Moradia",
+  "Acyanntação",
+  "Transporte",
+  "Cartão de crédito",
+  "Financiamento",
+  "Assinaturas",
+  "Saúde",
+  "Educação",
+  "Outros",
+];
+
+const TABS = [
+  { id: "geral", label: "Visão geral", icon: LayoutDashboard },
+  { id: "contas", label: "Contas a pagar", icon: Receipt },
+  { id: "renda", label: "Renda", icon: TrendingUp },
+  { id: "reserva", label: "Reserva", icon: PiggyBank },
+];
+
+const EMOJI_SUGESTOES = ["🎯", "✈️", "🚗", "🏠", "🎓", "💍", "📱", "🛋️", "🐣"];
+
+let idCounter = 0;
+const genId = () => `id_${Date.now()}_${idCounter++}`;
+
+const currentMonthKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+
+const addMonths = (key, n) => {
+  const [y, m] = key.split("-").map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+
+const monthDiff = (fromKey, toKey) => {
+  const [y1, m1] = fromKey.split("-").map(Number);
+  const [y2, m2] = toKey.split("-").map(Number);
+  return (y2 - y1) * 12 + (m2 - m1);
+};
+
+const monthLabel = (key) => {
+  const [y, m] = key.split("-").map(Number);
+  const d = new Date(y, m - 1, 1);
+  const label = d.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
+
+const monthLabelShort = (key) => {
+  const [y, m] = key.split("-").map(Number);
+  const d = new Date(y, m - 1, 1);
+  return d.toLocaleDateString("pt-BR", { month: "short", year: "2-digit" }).replace(".", "");
+};
+
+const fmtMoney = (v) =>
+  (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+const despesasDoMes = (bills, monthKey) =>
+  bills.reduce((acc, b) => {
+    const diff = monthDiff(b.dataInicio, monthKey);
+    if (diff < 0) return acc;
+    if ((b.mesesExcluidos || []).includes(monthKey)) return acc;
+    if (b.tipo === "parcelado") {
+      if (diff >= b.totalParcelas) return acc;
+      return acc + Number(b.valorParcela);
+    }
+    if (b.tipo === "variavel") {
+      const v = (b.valoresPorMes || {})[monthKey];
+      return acc + (v != null ? Number(v) : 0);
+    }
+    return acc + Number(b.valorParcela);
+  }, 0);
+
+const normalizeBills = (arr) =>
+  (arr || []).map((b) => ({
+    ...b,
+    tipo: b.tipo || (b.totalParcelas == null ? "fixo" : "parcelado"),
+    valoresPorMes: b.valoresPorMes || {},
+    mesesExcluidos: b.mesesExcluidos || [],
+  }));
+
+const getBillValue = (b, monthKey) =>
+  b.tipo === "variavel" ? Number((b.valoresPorMes || {})[monthKey] || 0) : Number(b.valorParcela || 0);
+
+const sortBillsByValue = (arr, monthKey, mode) => {
+  if (mode === "padrao") return arr;
+  const sorted = [...arr].sort((a, b) => getBillValue(a, monthKey) - getBillValue(b, monthKey));
+  return mode === "desc" ? sorted.reverse() : sorted;
+};
+
+const inputClass =
+  "w-full mt-1 rounded-lg bg-blue-950 border border-blue-800 px-3 py-2 text-sm text-blue-50 focus:outline-none focus:ring-2 focus:ring-cyan-400/50";
+
+/* ---------- Componentes visuais ---------- */
+function ReguaReserva({ mesesCobertos, mesesMeta }) {
+  const segments = Array.from({ length: mesesMeta });
+  return (
+    <div>
+      <div className="flex items-baseline justify-between mb-3">
+        <span className="text-sm text-blue-300/70">Régua de fôlego financeiro</span>
+        <span className="text-sm text-blue-200" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+          {mesesCobertos.toFixed(1)} de {mesesMeta} meses
+        </span>
+      </div>
+      <div className="flex gap-1.5">
+        {segments.map((_, i) => {
+          const fill = Math.max(0, Math.min(1, mesesCobertos - i));
+          return (
+            <div
+              key={i}
+              className="flex-1 h-8 rounded-md bg-blue-900/60 border border-blue-800/50 overflow-hidden relative"
+            >
+              <div
+                className="absolute inset-y-0 left-0 bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-700 ease-out"
+                style={{ width: `${fill * 100}%`, boxShadow: fill > 0 ? "0 0 12px rgba(34,211,238,0.35)" : "none" }}
+              />
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-xs text-blue-400/60 mt-2">
+        Cada bloco representa um mês de despesas cobertas pela sua reserva.
+      </p>
+    </div>
+  );
+}
+
+function CaixinhaCard({ caixinha, guardado, onAporte, onEdit, onDelete }) {
+  const progresso = caixinha.metaValor > 0 ? Math.min(100, (guardado / caixinha.metaValor) * 100) : 0;
+  const completa = progresso >= 100;
+  return (
+    <div className="rounded-2xl glass-card p-5 flex flex-col gap-3">
+      <div className="flex items-start justify-between">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-2xl leading-none shrink-0">{caixinha.emoji || "🎯"}</span>
+          <p className="text-sm font-medium truncate">{caixinha.nome}</p>
+        </div>
+        <div className="flex gap-1 shrink-0">
+          <button onClick={onEdit} className="p-1.5 rounded-md text-blue-400 hover:bg-blue-800/50 hover:text-blue-200">
+            <Pencil size={13} />
+          </button>
+          <button onClick={onDelete} className="p-1.5 rounded-md text-blue-400 hover:bg-rose-900/40 hover:text-rose-400">
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+      <div className="h-2 rounded-full bg-blue-900/60 border border-blue-800/50 overflow-hidden">
+        <div
+          className={`h-full bg-gradient-to-r ${completa ? "from-cyan-400 to-cyan-300" : "from-blue-500 to-cyan-400"}`}
+          style={{ width: `${progresso}%` }}
+        />
+      </div>
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-blue-400/70" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+          {fmtMoney(guardado)} de {fmtMoney(caixinha.metaValor)}
+        </span>
+        <span className={completa ? "text-cyan-400 font-medium" : "text-blue-400/70"}>
+          {completa ? "Completa!" : `${progresso.toFixed(0)}%`}
+        </span>
+      </div>
+      <button
+        onClick={onAporte}
+        className="mt-1 flex items-center justify-center gap-2 rounded-lg border border-blue-700 text-blue-200 py-2 text-sm hover:bg-blue-800/40 transition"
+      >
+        <Plus size={14} /> Guardar valor
+      </button>
+    </div>
+  );
+}
+
+function StatCard({ label, value, sub, tone = "default", icon: Icon }) {
+  const toneClasses = {
+    default: "text-blue-50",
+    positive: "text-cyan-400",
+    negative: "text-rose-400",
+  };
+  return (
+    <div className="rounded-2xl glass-card p-5">
+      <div className="flex items-center justify-between mb-4">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-blue-400/70">{label}</span>
+        {Icon && (
+          <span className="flex items-center justify-center w-7 h-7 rounded-lg bg-blue-400/10 text-blue-400/80 shrink-0">
+            <Icon size={14} />
+          </span>
+        )}
+      </div>
+      <p
+        className={`text-[1.7rem] font-semibold ${toneClasses[tone]}`}
+        style={{ fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "-0.02em" }}
+      >
+        {value}
+      </p>
+      {sub && <p className="text-xs text-blue-400/60 mt-1.5 leading-snug">{sub}</p>}
+    </div>
+  );
+}
+
+function Modal({ open, onClose, title, children }) {
+  if (!open) return null;
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-overlay"
+      onClick={onClose}
+    >
+      <div
+        className="animate-sheet w-full max-w-md rounded-2xl border border-blue-800 bg-blue-950 p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h3
+            className="text-lg font-semibold text-blue-50"
+            style={{ fontFamily: "'Fraunces', serif", letterSpacing: "-0.01em" }}
+          >
+            {title}
+          </h3>
+          <button
+            onClick={onClose}
+            className="text-blue-400 hover:text-blue-200 active:scale-90 transition"
+          >
+            <X size={18} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Modais de formulário ---------- */
+function BillFormModal({ open, onClose, onSave, onDeleteBill, initial, defaultMonth }) {
+  const [nome, setNome] = useState("");
+  const [categoria, setCategoria] = useState(CATEGORIES[0]);
+  const [valorParcela, setValorParcela] = useState("");
+  const [dataInicio, setDataInicio] = useState(defaultMonth || currentMonthKey());
+  const [tipo, setTipo] = useState("fixo");
+  const [totalParcelas, setTotalParcelas] = useState("");
+  const [diaVencimento, setDiaVencimento] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    if (initial) {
+      setNome(initial.nome);
+      setCategoria(initial.categoria);
+      setValorParcela(initial.valorParcela != null ? String(initial.valorParcela) : "");
+      setDataInicio(initial.dataInicio);
+      setTipo(initial.tipo || (initial.totalParcelas == null ? "fixo" : "parcelado"));
+      setTotalParcelas(initial.totalParcelas != null ? String(initial.totalParcelas) : "");
+      setDiaVencimento(initial.diaVencimento != null ? String(initial.diaVencimento) : "");
+    } else {
+      setNome("");
+      setCategoria(CATEGORIES[0]);
+      setValorParcela("");
+      setDataInicio(defaultMonth || currentMonthKey());
+      setTipo("fixo");
+      setTotalParcelas("");
+      setDiaVencimento("");
+    }
+  }, [open, initial, defaultMonth]);
+
+  const canSave =
+    nome.trim().length > 0 &&
+    (tipo === "variavel" || Number(valorParcela) > 0) &&
+    (tipo !== "parcelado" || Number(totalParcelas) >= 1);
+
+  const handleSave = () => {
+    if (!canSave) return;
+    onSave({
+      id: initial?.id || genId(),
+      nome: nome.trim(),
+      categoria,
+      tipo,
+      valorParcela: tipo === "variavel" ? null : Number(valorParcela),
+      dataInicio,
+      totalParcelas: tipo === "parcelado" ? Number(totalParcelas) : null,
+      diaVencimento: diaVencimento ? Number(diaVencimento) : null,
+      valoresPorMes: initial?.valoresPorMes || {},
+    });
+    onClose();
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title={initial ? "Editar conta" : "Nova conta"}>
+      <div className="space-y-4">
+        <div>
+          <label className="text-xs text-blue-400/70">Nome</label>
+          <input
+            value={nome}
+            onChange={(e) => setNome(e.target.value)}
+            placeholder="Ex: Cartão Nubank"
+            className={inputClass}
+          />
+        </div>
+        {tipo === "variavel" ? (
+          <div>
+            <label className="text-xs text-blue-400/70">Categoria</label>
+            <select value={categoria} onChange={(e) => setCategoria(e.target.value)} className={inputClass}>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs text-blue-400/70">Categoria</label>
+              <select value={categoria} onChange={(e) => setCategoria(e.target.value)} className={inputClass}>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs text-blue-400/70">Valor da parcela</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={valorParcela}
+                onChange={(e) => setValorParcela(e.target.value)}
+                placeholder="0,00"
+                className={inputClass}
+              />
+            </div>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs text-blue-400/70">Mês de início</label>
+            <input
+              type="month"
+              value={dataInicio}
+              onChange={(e) => setDataInicio(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="text-xs text-blue-400/70">Dia de vencimento (opcional)</label>
+            <input
+              type="number"
+              min="1"
+              max="31"
+              value={diaVencimento}
+              onChange={(e) => setDiaVencimento(e.target.value)}
+              placeholder="Ex: 10"
+              className={inputClass}
+            />
+          </div>
+        </div>
+        <div>
+          <label className="text-xs text-blue-400/70 block mb-2">Tipo</label>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              onClick={() => setTipo("fixo")}
+              className={`rounded-lg px-2 py-2 text-xs sm:text-sm leading-tight border transition ${
+                tipo === "fixo"
+                  ? "bg-cyan-400 text-blue-950 border-cyan-400"
+                  : "border-blue-800 text-blue-300"
+              }`}
+            >
+              Fixa mensal
+            </button>
+            <button
+              onClick={() => setTipo("parcelado")}
+              className={`rounded-lg px-2 py-2 text-xs sm:text-sm leading-tight border transition ${
+                tipo === "parcelado"
+                  ? "bg-cyan-400 text-blue-950 border-cyan-400"
+                  : "border-blue-800 text-blue-300"
+              }`}
+            >
+              Parcelada
+            </button>
+            <button
+              onClick={() => setTipo("variavel")}
+              className={`rounded-lg px-2 py-2 text-xs sm:text-sm leading-tight border transition ${
+                tipo === "variavel"
+                  ? "bg-cyan-400 text-blue-950 border-cyan-400"
+                  : "border-blue-800 text-blue-300"
+              }`}
+            >
+              Variável mensal
+            </button>
+          </div>
+          <p className="text-xs text-blue-400/60 mt-2">
+            {tipo === "fixo" && "Mesmo valor todo mês, sem data pra terminar."}
+            {tipo === "parcelado" && "Valor fixo, com número certo de parcelas."}
+            {tipo === "variavel" &&
+              "Aparece todo mês, mas você informa o valor de cada mês direto na lista de contas — ex: água, luz."}
+          </p>
+        </div>
+        {tipo === "parcelado" && (
+          <div>
+            <label className="text-xs text-blue-400/70">Total de parcelas</label>
+            <input
+              type="number"
+              min="1"
+              value={totalParcelas}
+              onChange={(e) => setTotalParcelas(e.target.value)}
+              placeholder="Ex: 12"
+              className={inputClass}
+            />
+          </div>
+        )}
+        <button
+          onClick={handleSave}
+          disabled={!canSave}
+          className="w-full rounded-lg bg-cyan-400 text-blue-950 font-semibold py-2.5 text-sm disabled:opacity-40 disabled:cursor-not-allowed hover:bg-cyan-300 active:scale-[0.98] transition"
+        >
+          Salvar conta
+        </button>
+        {initial && (
+          <button
+            onClick={() => {
+              if (window.confirm(`Excluir "${initial.nome}" de todos os meses? Isso não pode ser desfeito.`)) {
+                onDeleteBill(initial.id);
+                onClose();
+              }
+            }}
+            className="w-full text-center text-xs text-rose-400/80 hover:text-rose-300 py-1 transition"
+          >
+            Excluir esta conta de todos os meses
+          </button>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function IncomeFormModal({ open, onClose, onSave }) {
+  const [mes, setMes] = useState(currentMonthKey());
+  const [valor, setValor] = useState("");
+  const [fonte, setFonte] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    setMes(currentMonthKey());
+    setValor("");
+    setFonte("");
+  }, [open]);
+
+  const canSave = Number(valor) > 0;
+
+  const handleSave = () => {
+    if (!canSave) return;
+    onSave({ mes, valor: Number(valor), fonte: fonte.trim() });
+    onClose();
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Nova entrada de renda">
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs text-blue-400/70">Mês</label>
+            <input type="month" value={mes} onChange={(e) => setMes(e.target.value)} className={inputClass} />
+          </div>
+          <div>
+            <label className="text-xs text-blue-400/70">Valor</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={valor}
+              onChange={(e) => setValor(e.target.value)}
+              placeholder="0,00"
+              className={inputClass}
+            />
+          </div>
+        </div>
+        <div>
+          <label className="text-xs text-blue-400/70">Fonte (opcional)</label>
+          <input
+            value={fonte}
+            onChange={(e) => setFonte(e.target.value)}
+            placeholder="Ex: Salário Ledur"
+            className={inputClass}
+          />
+        </div>
+        <button
+          onClick={handleSave}
+          disabled={!canSave}
+          className="w-full rounded-lg bg-cyan-400 text-blue-950 font-semibold py-2.5 text-sm disabled:opacity-40 disabled:cursor-not-allowed hover:bg-cyan-300 transition"
+        >
+          Salvar renda
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function AporteFormModal({ open, onClose, onSave }) {
+  const [data, setData] = useState(() => new Date().toISOString().slice(0, 10));
+  const [valor, setValor] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    setData(new Date().toISOString().slice(0, 10));
+    setValor("");
+  }, [open]);
+
+  const canSave = Number(valor) > 0;
+
+  const handleSave = () => {
+    if (!canSave) return;
+    onSave({ data, valor: Number(valor) });
+    onClose();
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Novo aporte na reserva">
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs text-blue-400/70">Data</label>
+            <input type="date" value={data} onChange={(e) => setData(e.target.value)} className={inputClass} />
+          </div>
+          <div>
+            <label className="text-xs text-blue-400/70">Valor</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={valor}
+              onChange={(e) => setValor(e.target.value)}
+              placeholder="0,00"
+              className={inputClass}
+            />
+          </div>
+        </div>
+        <button
+          onClick={handleSave}
+          disabled={!canSave}
+          className="w-full rounded-lg bg-cyan-400 text-blue-950 font-semibold py-2.5 text-sm disabled:opacity-40 disabled:cursor-not-allowed hover:bg-cyan-300 transition"
+        >
+          Guardar aporte
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function CaixinhaFormModal({ open, onClose, onSave, initial }) {
+  const [nome, setNome] = useState("");
+  const [metaValor, setMetaValor] = useState("");
+  const [emoji, setEmoji] = useState("🎯");
+
+  useEffect(() => {
+    if (!open) return;
+    if (initial) {
+      setNome(initial.nome);
+      setMetaValor(String(initial.metaValor));
+      setEmoji(initial.emoji || "🎯");
+    } else {
+      setNome("");
+      setMetaValor("");
+      setEmoji("🎯");
+    }
+  }, [open, initial]);
+
+  const canSave = nome.trim().length > 0 && Number(metaValor) > 0;
+
+  const handleSave = () => {
+    if (!canSave) return;
+    onSave({
+      id: initial?.id || genId(),
+      nome: nome.trim(),
+      metaValor: Number(metaValor),
+      emoji,
+      aportes: initial?.aportes || [],
+    });
+    onClose();
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title={initial ? "Editar caixinha" : "Nova caixinha"}>
+      <div className="space-y-4">
+        <div>
+          <label className="text-xs text-blue-400/70">Nome do sonho ou plano</label>
+          <input
+            value={nome}
+            onChange={(e) => setNome(e.target.value)}
+            placeholder="Ex: Viagem pra Dubai"
+            className={inputClass}
+          />
+        </div>
+        <div>
+          <label className="text-xs text-blue-400/70">Valor da meta</label>
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            value={metaValor}
+            onChange={(e) => setMetaValor(e.target.value)}
+            placeholder="0,00"
+            className={inputClass}
+          />
+        </div>
+        <div>
+          <label className="text-xs text-blue-400/70 block mb-2">Ícone</label>
+          <div className="flex flex-wrap gap-2">
+            {EMOJI_SUGESTOES.map((e) => (
+              <button
+                key={e}
+                onClick={() => setEmoji(e)}
+                className={`w-9 h-9 rounded-lg border flex items-center justify-center text-lg transition ${
+                  emoji === e ? "border-cyan-400 bg-blue-800/50" : "border-blue-800"
+                }`}
+              >
+                {e}
+              </button>
+            ))}
+            <input
+              value={emoji}
+              onChange={(e) => setEmoji(e.target.value.slice(0, 2))}
+              className="w-9 h-9 rounded-lg border border-blue-800 bg-blue-950 text-center"
+            />
+          </div>
+        </div>
+        <button
+          onClick={handleSave}
+          disabled={!canSave}
+          className="w-full rounded-lg bg-cyan-400 text-blue-950 font-semibold py-2.5 text-sm disabled:opacity-40 disabled:cursor-not-allowed hover:bg-cyan-300 transition"
+        >
+          Salvar caixinha
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function CaixinhaAporteModal({ open, onClose, onSave, caixinhaNome }) {
+  const [data, setData] = useState(() => new Date().toISOString().slice(0, 10));
+  const [valor, setValor] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    setData(new Date().toISOString().slice(0, 10));
+    setValor("");
+  }, [open]);
+
+  const canSave = Number(valor) > 0;
+
+  const handleSave = () => {
+    if (!canSave) return;
+    onSave({ data, valor: Number(valor) });
+    onClose();
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title={caixinhaNome ? `Guardar em: ${caixinhaNome}` : "Guardar valor"}>
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs text-blue-400/70">Data</label>
+            <input type="date" value={data} onChange={(e) => setData(e.target.value)} className={inputClass} />
+          </div>
+          <div>
+            <label className="text-xs text-blue-400/70">Valor</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={valor}
+              onChange={(e) => setValor(e.target.value)}
+              placeholder="0,00"
+              className={inputClass}
+            />
+          </div>
+        </div>
+        <button
+          onClick={handleSave}
+          disabled={!canSave}
+          className="w-full rounded-lg bg-cyan-400 text-blue-950 font-semibold py-2.5 text-sm disabled:opacity-40 disabled:cursor-not-allowed hover:bg-cyan-300 transition"
+        >
+          Guardar
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function BillRow({ b, selectedMonth, paid, onTogglePago, onEdit, onDelete, onChangeValorVariavel }) {
+  const valorAtual = b.valoresPorMes && b.valoresPorMes[selectedMonth] != null ? b.valoresPorMes[selectedMonth] : "";
+  const [editandoValor, setEditandoValor] = useState(valorAtual === "");
+
+  useEffect(() => {
+    setEditandoValor(valorAtual === "");
+    // eslint-disable-next-line
+  }, [selectedMonth, b.id]);
+
+  return (
+    <div className="px-4 py-3 hover:bg-blue-900/20 transition-colors">
+      <div className="flex items-start gap-3">
+        <button
+          onClick={onTogglePago}
+          className={`w-5 h-5 mt-0.5 rounded-md border flex items-center justify-center shrink-0 transition active:scale-90 ${
+            paid ? "bg-cyan-400 border-cyan-400" : "border-blue-700"
+          }`}
+        >
+          {paid && <Check size={12} className="text-blue-950" />}
+        </button>
+        <div className="flex-1 min-w-0">
+          <p
+            className={`text-sm font-medium leading-snug break-words ${
+              paid ? "text-blue-500/50 line-through" : "text-blue-50"
+            }`}
+          >
+            {b.nome}
+          </p>
+          {b.diaVencimento && <p className="text-xs text-blue-400/60 mt-0.5">Vence dia {b.diaVencimento}</p>}
+        </div>
+        <div className="flex gap-1 shrink-0">
+          <button
+            onClick={onEdit}
+            title="Editar conta"
+            className="p-1.5 rounded-md text-blue-400 hover:bg-blue-800/50 hover:text-blue-200 active:scale-90 transition"
+          >
+            <Pencil size={13} />
+          </button>
+          <button
+            onClick={onDelete}
+            title="Remover somente deste mês"
+            className="p-1.5 rounded-md text-blue-400 hover:bg-rose-900/40 hover:text-rose-400 active:scale-90 transition"
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-2 mt-2 pl-8">
+        <span
+          className="text-xs px-2 py-1 rounded-md bg-blue-800/50 text-blue-300 shrink-0"
+          style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+        >
+          {b.parcelaLabel}
+        </span>
+        {b.tipo === "variavel" ? (
+          editandoValor ? (
+            <input
+              autoFocus
+              type="number"
+              min="0"
+              step="0.01"
+              value={valorAtual}
+              onChange={(e) => onChangeValorVariavel(e.target.value)}
+              onBlur={() => {
+                if (valorAtual !== "") setEditandoValor(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.target.blur();
+              }}
+              placeholder="0,00"
+              className="w-24 text-right text-sm font-semibold bg-blue-950 border border-blue-800 rounded-md px-2 py-1 shrink-0 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+              style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+            />
+          ) : (
+            <button
+              onClick={() => setEditandoValor(true)}
+              title="Editar valor deste mês"
+              className="flex items-center gap-1.5 group shrink-0"
+            >
+              <span className="text-sm font-semibold" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+                {fmtMoney(Number(valorAtual))}
+              </span>
+              <Pencil size={11} className="text-blue-500/50 group-hover:text-blue-300 transition" />
+            </button>
+          )
+        ) : (
+          <span className="text-sm font-semibold shrink-0" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+            {fmtMoney(b.valorParcela)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CategoriaBalao({ grupo, totalMes, expanded, onToggleExpand, selectedMonth, payments, onTogglePago, onEdit, onDelete, onChangeValorVariavel }) {
+  const pct = totalMes > 0 ? (grupo.total / totalMes) * 100 : 0;
+  return (
+    <div className="rounded-2xl glass-card overflow-hidden">
+      <button
+        onClick={onToggleExpand}
+        className="w-full flex items-center justify-between gap-3 px-5 py-4 hover:bg-blue-900/30 active:scale-[0.995] transition-all duration-200"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <ChevronRight
+            size={16}
+            className="text-blue-400/60 shrink-0 transition-transform duration-300"
+            style={{ transform: expanded ? "rotate(90deg)" : "rotate(0deg)" }}
+          />
+          <span className="text-sm font-medium truncate">{grupo.categoria}</span>
+          <span className="text-xs text-blue-400/60 shrink-0 whitespace-nowrap">{grupo.bills.length} conta(s)</span>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-xs text-blue-400/50 w-9 text-right">{pct.toFixed(0)}%</span>
+          <span className="text-sm font-semibold whitespace-nowrap" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+            {fmtMoney(grupo.total)}
+          </span>
+        </div>
+      </button>
+      <div className="h-1.5 bg-blue-900/60">
+        <div
+          className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-500 ease-out"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      {expanded && (
+        <div className="border-t border-blue-800/50">
+          <div className="max-h-80 overflow-y-auto divide-y divide-blue-800/40">
+            {grupo.bills.map((b) => (
+              <BillRow
+                key={b.id}
+                b={b}
+                selectedMonth={selectedMonth}
+                paid={!!payments[`${b.id}_${selectedMonth}`]}
+                onTogglePago={() => onTogglePago(b.id, selectedMonth)}
+                onEdit={() => onEdit(b)}
+                onDelete={() => onDelete(b.id)}
+                onChangeValorVariavel={(v) => onChangeValorVariavel(b.id, selectedMonth, v)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- App principal ---------- */
+function App({ uid, userEmail, onLogout }) {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [syncStatus, setSyncStatus] = useState("ok");
+  const [bills, setBills] = useState([]);
+  const [payments, setPayments] = useState({});
+  const [incomes, setIncomes] = useState([]);
+  const [aportes, setAportes] = useState([]);
+  const [caixinhas, setCaixinhas] = useState([]);
+  const [settings, setSettings] = useState({ mesesMeta: 6, percentualSugestao: 25, janelaMedia: 3 });
+  const [activeTab, setActiveTab] = useState("geral");
+  const [selectedMonth, setSelectedMonth] = useState(currentMonthKey());
+  const [billModalOpen, setBillModalOpen] = useState(false);
+  const [editingBill, setEditingBill] = useState(null);
+  const [incomeModalOpen, setIncomeModalOpen] = useState(false);
+  const [aporteModalOpen, setAporteModalOpen] = useState(false);
+  const [caixinhaModalOpen, setCaixinhaModalOpen] = useState(false);
+  const [editingCaixinha, setEditingCaixinha] = useState(null);
+  const [caixinhaAporteTarget, setCaixinhaAporteTarget] = useState(null);
+  const [billSort, setBillSort] = useState("padrao");
+  const [collapsedCategorias, setCollapsedCategorias] = useState({});
+  const saveTimer = useRef(null);
+
+  useEffect(() => {
+    (async () => {
+      const data = await loadData(uid);
+      if (data._configPendente) {
+        setSyncStatus("configPendente");
+        setLoading(false);
+        return;
+      }
+      if (data._erroConexao) {
+        setSyncStatus("erroConexao");
+        setLoading(false);
+        return;
+      }
+      setBills(normalizeBills(data.bills));
+      setPayments(data.payments || {});
+      setIncomes(data.incomes || []);
+      setAportes(data.aportes || []);
+      setCaixinhas(data.caixinhas || []);
+      setSettings(data.settings || { mesesMeta: 6, percentualSugestao: 25, janelaMedia: 3 });
+      setLoading(false);
+    })();
+  }, [uid]);
+
+  useEffect(() => {
+    if (loading) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      setSaving(true);
+      await saveData(uid, { bills, payments, incomes, aportes, caixinhas, settings });
+      setSaving(false);
+    }, 700);
+    return () => clearTimeout(saveTimer.current);
+  }, [bills, payments, incomes, aportes, caixinhas, settings, loading]);
+
+  const upsertBill = (bill) => {
+    setBills((prev) => {
+      const exists = prev.some((b) => b.id === bill.id);
+      if (exists) return prev.map((b) => (b.id === bill.id ? bill : b));
+      return [...prev, bill];
+    });
+  };
+
+  const deleteBill = (id) => {
+    setBills((prev) => prev.filter((b) => b.id !== id));
+    setPayments((prev) => {
+      const cp = { ...prev };
+      Object.keys(cp).forEach((k) => {
+        if (k.startsWith(id + "_")) delete cp[k];
+      });
+      return cp;
+    });
+  };
+
+  const togglePago = (billId, monthKey) => {
+    const key = `${billId}_${monthKey}`;
+    setPayments((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const skipBillMonth = (billId, monthKey) => {
+    setBills((prev) =>
+      prev.map((b) => {
+        if (b.id !== billId) return b;
+        const valoresPorMes = { ...(b.valoresPorMes || {}) };
+        delete valoresPorMes[monthKey];
+        return { ...b, mesesExcluidos: [...(b.mesesExcluidos || []), monthKey], valoresPorMes };
+      })
+    );
+    setPayments((prev) => {
+      const cp = { ...prev };
+      delete cp[`${billId}_${monthKey}`];
+      return cp;
+    });
+  };
+
+  const addIncome = (income) => setIncomes((prev) => [...prev, { ...income, id: genId() }]);
+  const deleteIncome = (id) => setIncomes((prev) => prev.filter((i) => i.id !== id));
+  const addAporte = (aporte) => setAportes((prev) => [...prev, { ...aporte, id: genId() }]);
+  const deleteAporte = (id) => setAportes((prev) => prev.filter((a) => a.id !== id));
+
+  const upsertCaixinha = (caixinha) => {
+    setCaixinhas((prev) => {
+      const exists = prev.some((c) => c.id === caixinha.id);
+      if (exists) return prev.map((c) => (c.id === caixinha.id ? caixinha : c));
+      return [...prev, caixinha];
+    });
+  };
+  const deleteCaixinha = (id) => setCaixinhas((prev) => prev.filter((c) => c.id !== id));
+  const addAporteCaixinha = (caixinhaId, aporte) => {
+    setCaixinhas((prev) =>
+      prev.map((c) =>
+        c.id === caixinhaId ? { ...c, aportes: [...(c.aportes || []), { ...aporte, id: genId() }] } : c
+      )
+    );
+  };
+
+  const updateValorVariavel = (billId, monthKey, valor) => {
+    setBills((prev) =>
+      prev.map((b) => {
+        if (b.id !== billId) return b;
+        const valoresPorMes = { ...(b.valoresPorMes || {}) };
+        if (valor === "") {
+          delete valoresPorMes[monthKey];
+        } else {
+          valoresPorMes[monthKey] = Number(valor);
+        }
+        return { ...b, valoresPorMes };
+      })
+    );
+  };
+
+  const billsForSelectedMonth = bills
+    .map((b) => {
+      const diff = monthDiff(b.dataInicio, selectedMonth);
+      if (diff < 0) return null;
+      if ((b.mesesExcluidos || []).includes(selectedMonth)) return null;
+      if (b.tipo === "parcelado") {
+        if (diff >= b.totalParcelas) return null;
+        return { ...b, parcelaLabel: `${diff + 1}/${b.totalParcelas}` };
+      }
+      if (b.tipo === "variavel") {
+        return { ...b, parcelaLabel: "Variável" };
+      }
+      return { ...b, parcelaLabel: "Fixo" };
+    })
+    .filter(Boolean);
+
+  const despesasMesSelecionado = despesasDoMes(bills, selectedMonth);
+
+  const categoriaGroups = (() => {
+    const map = {};
+    billsForSelectedMonth.forEach((b) => {
+      if (!map[b.categoria]) map[b.categoria] = [];
+      map[b.categoria].push(b);
+    });
+    let groups = Object.entries(map).map(([categoria, bs]) => ({
+      categoria,
+      bills: sortBillsByValue(bs, selectedMonth, billSort),
+      total: bs.reduce((acc, b) => acc + getBillValue(b, selectedMonth), 0),
+    }));
+    if (billSort === "desc") groups.sort((a, b) => b.total - a.total);
+    else if (billSort === "asc") groups.sort((a, b) => a.total - b.total);
+    else groups.sort((a, b) => CATEGORIES.indexOf(a.categoria) - CATEGORIES.indexOf(b.categoria));
+    return groups;
+  })();
+
+  const toggleCategoriaExpand = (categoria) =>
+    setCollapsedCategorias((prev) => ({ ...prev, [categoria]: !prev[categoria] }));
+
+  const despesaBaseReserva = (() => {
+    const start = currentMonthKey();
+    let max = 0;
+    let mesPico = start;
+    for (let n = 0; n < 12; n++) {
+      const m = addMonths(start, n);
+      const total = despesasDoMes(bills, m);
+      if (total > max) {
+        max = total;
+        mesPico = m;
+      }
+    }
+    return { valor: max, mes: mesPico };
+  })();
+
+  const rendaPorMes = (() => {
+    const byMonth = {};
+    incomes.forEach((i) => {
+      byMonth[i.mes] = (byMonth[i.mes] || 0) + Number(i.valor);
+    });
+    return byMonth;
+  })();
+
+  const rendaMedia = (() => {
+    const meses = Object.keys(rendaPorMes)
+      .sort()
+      .reverse()
+      .slice(0, settings.janelaMedia);
+    if (meses.length === 0) return 0;
+    return meses.reduce((acc, m) => acc + rendaPorMes[m], 0) / meses.length;
+  })();
+
+  const rendaDoMesSelecionado = rendaPorMes[selectedMonth] != null ? rendaPorMes[selectedMonth] : rendaMedia;
+  const rendaMesEhReal = rendaPorMes[selectedMonth] != null;
+  const saldoDoMes = rendaDoMesSelecionado - despesasMesSelecionado;
+  const totalGuardado = aportes.reduce((acc, a) => acc + Number(a.valor), 0);
+  const metaValor = despesaBaseReserva.valor * settings.mesesMeta;
+  const mesesCobertos = despesaBaseReserva.valor > 0 ? totalGuardado / despesaBaseReserva.valor : 0;
+  const sugestaoAporteBruta = saldoDoMes > 0 ? saldoDoMes * (settings.percentualSugestao / 100) : 0;
+  const sugestaoAporte = sugestaoAporteBruta > 0 ? Math.round(sugestaoAporteBruta / 50) * 50 : 0;
+
+  const chartData = [5, 4, 3, 2, 1, 0].map((n) => {
+    const m = addMonths(selectedMonth, -n);
+    const desp = despesasDoMes(bills, m);
+    const rend = rendaPorMes[m] != null ? rendaPorMes[m] : rendaMedia;
+    return { mes: monthLabelShort(m), renda: rend, despesas: desp, saldo: rend - desp };
+  });
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-blue-950 flex items-center justify-center">
+        <p className="text-blue-400 text-sm animate-pulse">Sincronizando seus dados...</p>
+      </div>
+    );
+  }
+
+  if (syncStatus === "configPendente") {
+    return (
+      <div className="min-h-screen bg-blue-950 flex items-center justify-center p-6">
+        <div className="max-w-md text-center space-y-3">
+          <p className="text-blue-200 text-lg font-medium">Firebase ainda não configurado</p>
+          <p className="text-blue-400/70 text-sm">
+            Esse dashboard sincroniza os dados na nuvem, mas o arquivo ainda está com os campos
+            "COLE_AQUI" no lugar do config do Firebase. Edite o arquivo .html, procure por{" "}
+            <code className="text-blue-300">firebaseConfig</code> perto do topo, cole os valores do seu
+            projeto e suba de novo.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (syncStatus === "erroConexao") {
+    return (
+      <div className="min-h-screen bg-blue-950 flex items-center justify-center p-6">
+        <div className="max-w-md text-center space-y-3">
+          <p className="text-blue-200 text-lg font-medium">Não deu pra conectar à nuvem</p>
+          <p className="text-blue-400/70 text-sm">
+            Confira se o Firestore está ativado, se o config está certinho e se as regras liberam a
+            coleção "dashboards". Depois é só recarregar a página.
+          </p>
+          <button
+            onClick={() => window.location.reload()}
+            className="rounded-lg bg-cyan-400 text-blue-950 font-semibold px-4 py-2 text-sm hover:bg-cyan-300 active:scale-[0.97] transition"
+          >
+            Tentar de novo
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-blue-950 text-blue-50 relative">
+      <div className="pointer-events-none absolute -top-40 -right-40 w-96 h-96 rounded-full bg-cyan-500/10 blur-3xl" />
+      <div className="pointer-events-none absolute top-1/2 -left-40 w-96 h-96 rounded-full bg-blue-500/10 blur-3xl" />
+
+      <div className="relative max-w-6xl mx-auto px-5 sm:px-8 py-10">
+        <header className="flex items-start justify-between mb-8 flex-wrap gap-3">
+          <div>
+            <p className="text-xs uppercase tracking-[0.2em] text-blue-400/70 mb-1">
+              Painel financeiro pessoal
+            </p>
+            <h1
+              className="flex items-center gap-3 text-3xl sm:text-4xl"
+              style={{ fontFamily: "'Fraunces', serif", fontWeight: 600, letterSpacing: "-0.015em" }}
+            >
+              <span className="flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-cyan-400/15 border border-cyan-400/30 text-cyan-400 shrink-0">
+                <Banknote size={22} />
+              </span>
+              Dashboard Financeiro
+            </h1>
+            <p className="text-xs text-blue-500/50 mt-2">
+              {saving ? "Sincronizando…" : "Seus dados ficam sincronizados na nuvem, em qualquer aparelho."}
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-blue-400/60 hidden sm:block">{userEmail}</span>
+            <button
+              onClick={onLogout}
+              title="Sair da conta"
+              className="flex items-center gap-2 rounded-lg border border-blue-800 text-blue-300 px-3 py-2 text-xs hover:bg-blue-900/40 active:scale-95 transition"
+            >
+              <LogOut size={14} /> Sair
+            </button>
+          </div>
+        </header>
+
+        <nav className="flex gap-1 mb-8 p-1 bg-blue-900/30 backdrop-blur-md rounded-xl border border-blue-800/40 w-fit overflow-x-auto max-w-full shadow-inner">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setActiveTab(t.id)}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap active:scale-95 transition-all duration-200 ${
+                  activeTab === t.id
+                    ? "bg-cyan-400 text-blue-950 shadow-md shadow-cyan-950/20"
+                    : "text-blue-300 hover:text-blue-100 hover:bg-blue-800/40"
+                }`}
+              >
+                <Icon size={16} /> {t.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {activeTab === "geral" && (
+          <div className="animate-tab space-y-6">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setSelectedMonth(addMonths(selectedMonth, -1))}
+                  className="p-1.5 rounded-lg border border-blue-800 text-blue-300 hover:bg-blue-900/40"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <span
+                  className="text-sm capitalize text-blue-200 w-36 text-center"
+                  style={{ fontFamily: "'Fraunces', serif" }}
+                >
+                  {monthLabel(selectedMonth)}
+                </span>
+                <button
+                  onClick={() => setSelectedMonth(addMonths(selectedMonth, 1))}
+                  className="p-1.5 rounded-lg border border-blue-800 text-blue-300 hover:bg-blue-900/40"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+              {selectedMonth !== currentMonthKey() && (
+                <button
+                  onClick={() => setSelectedMonth(currentMonthKey())}
+                  className="text-xs text-cyan-400 hover:text-cyan-300 underline underline-offset-2"
+                >
+                  Voltar pro mês atual
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard
+                label="Renda média"
+                value={fmtMoney(rendaMedia)}
+                sub={`últimos ${settings.janelaMedia >= 999 ? "todos os" : settings.janelaMedia} meses`}
+                icon={Wallet}
+              />
+              <StatCard
+                label={`Despesas · ${monthLabel(selectedMonth)}`}
+                value={fmtMoney(despesasMesSelecionado)}
+                sub={`${billsForSelectedMonth.length} conta(s) no mês`}
+                icon={Receipt}
+              />
+              <StatCard
+                label="Saldo do mês"
+                value={fmtMoney(saldoDoMes)}
+                tone={saldoDoMes >= 0 ? "positive" : "negative"}
+                sub={
+                  rendaMesEhReal
+                    ? saldoDoMes >= 0
+                      ? "com base na renda real informada"
+                      : "déficit com renda real informada"
+                    : saldoDoMes >= 0
+                    ? "sobra estimada (renda média)"
+                    : "déficit estimado (renda média)"
+                }
+                icon={TrendingUp}
+              />
+              <StatCard
+                label="Reserva"
+                value={`${mesesCobertos.toFixed(1)} meses`}
+                sub={`meta: ${settings.mesesMeta}x o mês mais caro (${monthLabelShort(despesaBaseReserva.mes)})`}
+                icon={PiggyBank}
+              />
+            </div>
+
+            <div className="rounded-2xl glass-card p-5">
+              <ReguaReserva mesesCobertos={mesesCobertos} mesesMeta={settings.mesesMeta} />
+            </div>
+
+            <div className="rounded-2xl glass-card p-5">
+              <h3 className="text-sm text-blue-300/70 mb-4">Renda x despesas — últimos 6 meses</h3>
+              <ResponsiveContainer width="100%" height={240}>
+                <ComposedChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e3a8a" vertical={false} />
+                  <XAxis dataKey="mes" stroke="#93c5fd" fontSize={12} tickLine={false} axisLine={false} />
+                  <YAxis
+                    stroke="#93c5fd"
+                    fontSize={12}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`}
+                  />
+                  <Tooltip
+                    formatter={(v) => fmtMoney(v)}
+                    contentStyle={{ background: "#172554", border: "1px solid #1e40af", borderRadius: 8, color: "#eff6ff" }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="despesas" name="Despesas" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="renda" name="Renda" fill="#22d3ee" radius={[4, 4, 0, 0]} />
+                  <Line type="monotone" dataKey="saldo" name="Saldo" stroke="#c4b5fd" strokeWidth={2} dot={{ r: 3 }} />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "contas" && (
+          <div className="animate-tab space-y-5">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setSelectedMonth(addMonths(selectedMonth, -1))}
+                  className="p-2 rounded-lg border border-blue-800 text-blue-300 hover:bg-blue-900/40"
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <span className="text-lg capitalize w-48 text-center" style={{ fontFamily: "'Fraunces', serif" }}>
+                  {monthLabel(selectedMonth)}
+                </span>
+                <button
+                  onClick={() => setSelectedMonth(addMonths(selectedMonth, 1))}
+                  className="p-2 rounded-lg border border-blue-800 text-blue-300 hover:bg-blue-900/40"
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+              <button
+                onClick={() => {
+                  setEditingBill(null);
+                  setBillModalOpen(true);
+                }}
+                className="flex items-center gap-2 rounded-lg bg-cyan-400 text-blue-950 font-semibold px-4 py-2 text-sm hover:bg-cyan-300 active:scale-[0.97] transition"
+              >
+                <Plus size={16} /> Nova conta
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <span className="text-sm text-blue-300/70">
+                Total do mês:{" "}
+                <span className="font-semibold text-blue-50" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+                  {fmtMoney(despesasMesSelecionado)}
+                </span>
+              </span>
+              <div className="flex items-center gap-2 text-sm text-blue-300/70">
+                Ordenar por
+                <select
+                  value={billSort}
+                  onChange={(e) => setBillSort(e.target.value)}
+                  className="rounded-lg bg-blue-900/40 border border-blue-800 px-2 py-1.5 text-blue-50 text-sm"
+                >
+                  <option value="padrao">Padrão</option>
+                  <option value="desc">Maiores despesas</option>
+                  <option value="asc">Menores despesas</option>
+                </select>
+              </div>
+            </div>
+
+            {billsForSelectedMonth.length === 0 ? (
+              <div className="rounded-2xl glass-card px-5 py-10 text-center text-sm text-blue-400/60">
+                Nenhuma conta cadastrada para este mês. Cadastre suas contas fixas, parceladas ou variáveis para
+                acompanhar aqui.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {categoriaGroups.map((grupo) => (
+                  <CategoriaBalao
+                    key={grupo.categoria}
+                    grupo={grupo}
+                    totalMes={despesasMesSelecionado}
+                    expanded={!collapsedCategorias[grupo.categoria]}
+                    onToggleExpand={() => toggleCategoriaExpand(grupo.categoria)}
+                    selectedMonth={selectedMonth}
+                    payments={payments}
+                    onTogglePago={togglePago}
+                    onEdit={(b) => {
+                      setEditingBill(b);
+                      setBillModalOpen(true);
+                    }}
+                    onDelete={(id) => skipBillMonth(id, selectedMonth)}
+                    onChangeValorVariavel={updateValorVariavel}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "renda" && (
+          <div className="animate-tab space-y-5">
+            <StatCard
+              label="Renda média"
+              value={fmtMoney(rendaMedia)}
+              sub="usada quando o mês ainda não tem renda real informada"
+              icon={Wallet}
+            />
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-2 text-sm text-blue-300/70">
+                Calcular média com base em:
+                <select
+                  value={settings.janelaMedia}
+                  onChange={(e) => setSettings((s) => ({ ...s, janelaMedia: Number(e.target.value) }))}
+                  className="rounded-lg bg-blue-900/40 border border-blue-800 px-2 py-1 text-blue-50"
+                >
+                  <option value={3}>3 meses</option>
+                  <option value={6}>6 meses</option>
+                  <option value={12}>12 meses</option>
+                  <option value={999}>Todos os registros</option>
+                </select>
+              </div>
+              <button
+                onClick={() => setIncomeModalOpen(true)}
+                className="flex items-center gap-2 rounded-lg bg-cyan-400 text-blue-950 font-semibold px-4 py-2 text-sm hover:bg-cyan-300 active:scale-[0.97] transition"
+              >
+                <Plus size={16} /> Nova entrada
+              </button>
+            </div>
+
+            <div className="rounded-2xl glass-card overflow-hidden">
+              {incomes.length === 0 ? (
+                <div className="px-5 py-10 text-center text-sm text-blue-400/60">
+                  Nenhuma renda registrada ainda. Adicione seus recebimentos mensais para calcular a média.
+                </div>
+              ) : (
+                <div className="divide-y divide-blue-800/40">
+                  {[...incomes]
+                    .sort((a, b) => b.mes.localeCompare(a.mes))
+                    .map((i) => (
+                      <div key={i.id} className="flex items-center gap-4 px-5 py-3.5 hover:bg-blue-900/20">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium capitalize">{monthLabel(i.mes)}</p>
+                          {i.fonte && <p className="text-xs text-blue-400/60">{i.fonte}</p>}
+                        </div>
+                        <span
+                          className="text-sm font-semibold w-28 text-right"
+                          style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                        >
+                          {fmtMoney(i.valor)}
+                        </span>
+                        <button
+                          onClick={() => deleteIncome(i.id)}
+                          className="p-1.5 rounded-md text-blue-400 hover:bg-rose-900/40 hover:text-rose-400"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "reserva" && (
+          <div className="animate-tab space-y-5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard label="Guardado até agora" value={fmtMoney(totalGuardado)} icon={PiggyBank} tone="positive" />
+              <StatCard
+                label="Meta"
+                value={fmtMoney(metaValor)}
+                sub={`${settings.mesesMeta}x o mês mais caro: ${monthLabel(despesaBaseReserva.mes)} (${fmtMoney(despesaBaseReserva.valor)})`}
+                icon={Wallet}
+              />
+              <StatCard label="Falta guardar" value={fmtMoney(Math.max(0, metaValor - totalGuardado))} />
+              <StatCard
+                label="Sugestão este mês"
+                value={fmtMoney(sugestaoAporte)}
+                sub={`${settings.percentualSugestao}% do saldo do mês`}
+                tone="positive"
+              />
+            </div>
+
+            <div className="rounded-2xl glass-card p-5">
+              <ReguaReserva mesesCobertos={mesesCobertos} mesesMeta={settings.mesesMeta} />
+            </div>
+
+            <div className="rounded-2xl glass-card p-5 grid sm:grid-cols-2 gap-5">
+              <div>
+                <label className="text-xs text-blue-400/70">Meta (x o mês mais caro)</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={settings.mesesMeta}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, mesesMeta: Math.max(1, Number(e.target.value) || 1) }))
+                  }
+                  className={inputClass}
+                />
+                <p className="text-xs text-blue-400/60 mt-1">
+                  Olhamos os próximos 12 meses e pegamos o mês com mais contas —{" "}
+                  {monthLabel(despesaBaseReserva.mes)} ({fmtMoney(despesaBaseReserva.valor)}) — e multiplicamos por
+                  esse número. Se um mês mais caro entrar na jogada, a meta sobe sozinha.
+                </p>
+              </div>
+              <div>
+                <label className="text-xs text-blue-400/70">% do saldo positivo sugerido para reserva</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={settings.percentualSugestao}
+                  onChange={(e) =>
+                    setSettings((s) => ({
+                      ...s,
+                      percentualSugestao: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                    }))
+                  }
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm text-blue-300/70">Aportes</h3>
+              <button
+                onClick={() => setAporteModalOpen(true)}
+                className="flex items-center gap-2 rounded-lg bg-cyan-400 text-blue-950 font-semibold px-4 py-2 text-sm hover:bg-cyan-300 active:scale-[0.97] transition"
+              >
+                <Plus size={16} /> Novo aporte
+              </button>
+            </div>
+            <div className="rounded-2xl glass-card overflow-hidden">
+              {aportes.length === 0 ? (
+                <div className="px-5 py-10 text-center text-sm text-blue-400/60">
+                  Nenhum aporte registrado ainda.
+                </div>
+              ) : (
+                <div className="divide-y divide-blue-800/40">
+                  {[...aportes]
+                    .sort((a, b) => b.data.localeCompare(a.data))
+                    .map((a) => (
+                      <div key={a.id} className="flex items-center gap-4 px-5 py-3.5 hover:bg-blue-900/20">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium">
+                            {new Date(a.data + "T00:00:00").toLocaleDateString("pt-BR")}
+                          </p>
+                        </div>
+                        <span
+                          className="text-sm font-semibold w-28 text-right"
+                          style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                        >
+                          {fmtMoney(a.valor)}
+                        </span>
+                        <button
+                          onClick={() => deleteAporte(a.id)}
+                          className="p-1.5 rounded-md text-blue-400 hover:bg-rose-900/40 hover:text-rose-400"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <h3 className="flex items-center gap-2 text-sm text-blue-300/70">
+                <Sparkles size={14} /> Caixinhas — sonhos e planos
+              </h3>
+              <button
+                onClick={() => {
+                  setEditingCaixinha(null);
+                  setCaixinhaModalOpen(true);
+                }}
+                className="flex items-center gap-2 rounded-lg bg-cyan-400 text-blue-950 font-semibold px-4 py-2 text-sm hover:bg-cyan-300 active:scale-[0.97] transition"
+              >
+                <Plus size={16} /> Nova caixinha
+              </button>
+            </div>
+            {caixinhas.length === 0 ? (
+              <div className="rounded-2xl glass-card px-5 py-10 text-center text-sm text-blue-400/60">
+                Nenhuma caixinha ainda. Crie uma pra viagem, carro, curso ou qualquer plano que você quiser guardar
+                dinheiro separado.
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {caixinhas.map((c) => {
+                  const guardado = (c.aportes || []).reduce((acc, a) => acc + Number(a.valor), 0);
+                  return (
+                    <CaixinhaCard
+                      key={c.id}
+                      caixinha={c}
+                      guardado={guardado}
+                      onAporte={() => setCaixinhaAporteTarget(c.id)}
+                      onEdit={() => {
+                        setEditingCaixinha(c);
+                        setCaixinhaModalOpen(true);
+                      }}
+                      onDelete={() => deleteCaixinha(c.id)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <BillFormModal
+        open={billModalOpen}
+        onClose={() => setBillModalOpen(false)}
+        onSave={upsertBill}
+        onDeleteBill={deleteBill}
+        initial={editingBill}
+        defaultMonth={selectedMonth}
+      />
+      <IncomeFormModal open={incomeModalOpen} onClose={() => setIncomeModalOpen(false)} onSave={addIncome} />
+      <AporteFormModal open={aporteModalOpen} onClose={() => setAporteModalOpen(false)} onSave={addAporte} />
+      <CaixinhaFormModal
+        open={caixinhaModalOpen}
+        onClose={() => setCaixinhaModalOpen(false)}
+        onSave={upsertCaixinha}
+        initial={editingCaixinha}
+      />
+      <CaixinhaAporteModal
+        open={!!caixinhaAporteTarget}
+        onClose={() => setCaixinhaAporteTarget(null)}
+        onSave={(aporte) => addAporteCaixinha(caixinhaAporteTarget, aporte)}
+        caixinhaNome={caixinhas.find((c) => c.id === caixinhaAporteTarget)?.nome}
+      />
+    </div>
+  );
+}
+
+const AUTH_ERROR_MESSAGES = {
+  "auth/invalid-email": "E-mail inválido.",
+  "auth/user-disabled": "Essa conta foi desativada.",
+  "auth/user-not-found": "Não achamos uma conta com esse e-mail.",
+  "auth/wrong-password": "Senha incorreta.",
+  "auth/invalid-credential": "E-mail ou senha incorretos.",
+  "auth/email-already-in-use": "Já existe uma conta com esse e-mail.",
+  "auth/weak-password": "A senha precisa ter pelo menos 6 caracteres.",
+  "auth/missing-password": "Digite uma senha.",
+  "auth/too-many-requests": "Muitas tentativas. Espera um pouco e tenta de novo.",
+};
+
+function friendlyAuthError(e) {
+  return AUTH_ERROR_MESSAGES[e?.code] || "Não deu pra completar. Tenta de novo.";
+}
+
+function AuthScreen() {
+  const [mode, setMode] = useState("login"); // login | signup | reset
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const resetMessages = () => {
+    setError("");
+    setInfo("");
+  };
+
+  const handleLogin = async () => {
+    resetMessages();
+    if (!email || !password) return setError("Preenche e-mail e senha.");
+    setBusy(true);
+    try {
+      await auth.signInWithEmailAndPassword(email.trim(), password);
+    } catch (e) {
+      setError(friendlyAuthError(e));
+    }
+    setBusy(false);
+  };
+
+  const handleSignup = async () => {
+    resetMessages();
+    if (!email || !password) return setError("Preenche e-mail e senha.");
+    if (password.length < 6) return setError("A senha precisa ter pelo menos 6 caracteres.");
+    if (password !== confirmPassword) return setError("As senhas não são iguais.");
+    setBusy(true);
+    try {
+      await auth.createUserWithEmailAndPassword(email.trim(), password);
+    } catch (e) {
+      setError(friendlyAuthError(e));
+    }
+    setBusy(false);
+  };
+
+  const handleReset = async () => {
+    resetMessages();
+    if (!email) return setError("Digita o e-mail da sua conta primeiro.");
+    setBusy(true);
+    try {
+      await auth.sendPasswordResetEmail(email.trim());
+      setInfo("Prontinho! Manda ver na sua caixa de entrada (e no spam) o link pra criar uma senha nova.");
+    } catch (e) {
+      setError(friendlyAuthError(e));
+    }
+    setBusy(false);
+  };
+
+  const handleSubmit = () => {
+    if (mode === "login") handleLogin();
+    else if (mode === "signup") handleSignup();
+    else handleReset();
+  };
+
+  return (
+    <div className="min-h-screen bg-blue-950 text-blue-50 relative flex items-center justify-center p-4">
+      <div className="pointer-events-none absolute -top-40 -right-40 w-96 h-96 rounded-full bg-cyan-500/10 blur-3xl" />
+      <div className="pointer-events-none absolute top-1/2 -left-40 w-96 h-96 rounded-full bg-blue-500/10 blur-3xl" />
+
+      <div className="animate-sheet relative w-full max-w-sm rounded-2xl glass-card p-7">
+        <div className="flex items-center gap-3 mb-6">
+          <span className="flex items-center justify-center w-11 h-11 rounded-xl bg-cyan-400/15 border border-cyan-400/30 text-cyan-400 shrink-0">
+            <Banknote size={22} />
+          </span>
+          <h1 className="text-xl" style={{ fontFamily: "'Fraunces', serif", fontWeight: 600, letterSpacing: "-0.01em" }}>
+            Dashboard Financeiro
+          </h1>
+        </div>
+
+        <div className="flex gap-1 mb-5 p-1 bg-blue-900/30 rounded-lg border border-blue-800/40 text-sm">
+          <button
+            onClick={() => { setMode("login"); resetMessages(); }}
+            className={`flex-1 py-1.5 rounded-md font-medium transition ${mode === "login" ? "bg-cyan-400 text-blue-950" : "text-blue-300 hover:text-blue-100"}`}
+          >
+            Entrar
+          </button>
+          <button
+            onClick={() => { setMode("signup"); resetMessages(); }}
+            className={`flex-1 py-1.5 rounded-md font-medium transition ${mode === "signup" ? "bg-cyan-400 text-blue-950" : "text-blue-300 hover:text-blue-100"}`}
+          >
+            Criar conta
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="text-xs text-blue-400/70">E-mail</label>
+            <div className="relative mt-1">
+              <Mail size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-500/50" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="seuemail@exemplo.com"
+                className="w-full rounded-lg bg-blue-950 border border-blue-800 pl-9 pr-3 py-2 text-sm text-blue-50 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+              />
+            </div>
+          </div>
+
+          {mode !== "reset" && (
+            <div>
+              <label className="text-xs text-blue-400/70">Senha</label>
+              <div className="relative mt-1">
+                <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-500/50" />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+                  className="w-full rounded-lg bg-blue-950 border border-blue-800 pl-9 pr-3 py-2 text-sm text-blue-50 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+                />
+              </div>
+            </div>
+          )}
+
+          {mode === "signup" && (
+            <div>
+              <label className="text-xs text-blue-400/70">Confirmar senha</label>
+              <div className="relative mt-1">
+                <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-500/50" />
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="••••••••"
+                  onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+                  className="w-full rounded-lg bg-blue-950 border border-blue-800 pl-9 pr-3 py-2 text-sm text-blue-50 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+                />
+              </div>
+            </div>
+          )}
+
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+          {info && <p className="text-xs text-cyan-300">{info}</p>}
+
+          <button
+            onClick={handleSubmit}
+            disabled={busy}
+            className="w-full rounded-lg bg-cyan-400 text-blue-950 font-semibold py-2.5 text-sm disabled:opacity-40 hover:bg-cyan-300 active:scale-[0.98] transition"
+          >
+            {busy ? "Só um instante…" : mode === "login" ? "Entrar" : mode === "signup" ? "Criar conta" : "Enviar link de recuperação"}
+          </button>
+
+          {mode === "login" && (
+            <button onClick={() => { setMode("reset"); resetMessages(); }} className="w-full text-center text-xs text-blue-400/70 hover:text-blue-300 transition">
+              Esqueci minha senha
+            </button>
+          )}
+          {mode === "reset" && (
+            <button onClick={() => { setMode("login"); resetMessages(); }} className="w-full text-center text-xs text-blue-400/70 hover:text-blue-300 transition">
+              Voltar pro login
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Root() {
+  const [authLoading, setAuthLoading] = useState(true);
+  const [user, setUser] = useState(null);
+
+  useEffect(() => {
+    const unsub = auth.onAuthStateChanged((u) => {
+      setUser(u);
+      setAuthLoading(false);
+    });
+    return unsub;
+  }, []);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-blue-950 flex items-center justify-center">
+        <p className="text-blue-400 text-sm animate-pulse">Carregando...</p>
+      </div>
+    );
+  }
+
+  if (!user) return <AuthScreen />;
+
+  return <App uid={user.uid} userEmail={user.email} onLogout={() => auth.signOut()} />;
+}
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<Root />);
+</script>
+</body>
+</html>
